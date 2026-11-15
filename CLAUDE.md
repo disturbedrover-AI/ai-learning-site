@@ -39,7 +39,8 @@ app/                  Pages. Each folder is a web address (app/learn → /learn)
     [course]/         a course's "choose your path" page,
       [track]/        a track's level path,
         [lesson]/     a lesson page.
-  news/               News: Posts and Radar tabs (page.tsx), item pages ([slug]/), RSS feed (rss.xml/).
+  news/               News: Radar (default) and Editor's picks tabs (page.tsx), pick pages ([slug]/),
+                      feeds: rss.xml/ (Editor's picks) and radar.xml/ (the Radar).
   api/radar/          GET /api/radar: the Radar headlines as JSON.
   api/keep-alive/     GET /api/keep-alive: daily Supabase keep-alive (Vercel Cron, needs CRON_SECRET).
   tools/              Tool directory (page.tsx) and tool pages ([slug]/).
@@ -59,14 +60,15 @@ components/
     blocks/           Lesson blocks: Definition, Term, Example, TryIt, KeyPoint, Quiz, Explainer, ToolCard.
     lesson.css        Reading styles for lesson text.
   explainers/         Interactive animated explainers + registry.ts (name → component).
-  news/               NewsCard (with type badge), NewsBrowser (filters, month groups),
-                      NewsTabs (Posts/Radar), RadarList, MakePostDialog.
+  news/               NewsCard (with type badge), NewsBrowser (filters, month groups), EditorsPicks,
+                      time.tsx (relative times like "3 h ago"),
+                      NewsTabs (Radar/Editor's picks), RadarList (with Top today), MakePostDialog.
   tools/              ToolParts (logo, badges, platform icons, compact card), ToolsBrowser (filters).
 content/              ALL site content as files (see content/README.md for schemas).
   courses/            One folder per course with course.json (details + tracks), plus _levels.json.
   lessons/            MDX, one file per lesson (a shared pool used by tracks).
   glossary/           JSON, one file per term.
-  news/               Markdown, one file per item: <yyyy-mm-dd>-<slug>.md.
+  news/               Editor's picks, Markdown, one file per item: <yyyy-mm-dd>-<slug>.md (_template.md to copy).
   news-sources.json   Feeds the Radar reads (see "News Radar" below).
   tools/              Markdown, one file per tool: <slug>.md.
 lib/
@@ -84,6 +86,7 @@ lib/
   taxonomy.ts         Fixed lists for news and tools (types, categories, pricing…) with labels and colours.
   related.ts          Links between news, tools and lessons (and checks they exist).
   radar.ts            Fetches, cleans and caches the Radar feeds (server only).
+  news-dates.ts       The 12-month and 30-day date limits for Editor's picks (worked out daily).
   courses.ts          Reads and validates courses and tracks; links them to lessons.
   headings.ts         Heading ids and the lesson table of contents.
   levels.ts           levelStyle() / hueStyle(): pick a level or course colour for an element.
@@ -256,13 +259,26 @@ To change where progress lives, change that one file; pages don't need to change
 
 Both are file-based, like lessons. Full field lists: `content/README.md`.
 
-**Add a news item**
-1. Create `content/news/<yyyy-mm-dd>-<slug>.md` (e.g. `2026-11-02-new-model.md`).
+**/news** has two tabs. **Radar** (first, open by default) is the automatic headlines (see
+"News Radar" below). **Editor's picks** (`#picks` in the address) is your own curated posts
+from `content/news`, explained for beginners; only picks from the last 12 months show, with a
+"Show older" link for the rest. Featured picks show larger at the top of that tab.
+
+**Add an Editor's pick**
+1. Copy `content/news/_template.md` to `content/news/<yyyy-mm-dd>-<slug>.md`
+   (e.g. `2026-11-02-new-model.md`) and delete its comment lines.
 2. Fill in the frontmatter: `title`, `date`, `source`, `sourceUrl`, `type`
    (`model | tool | research | policy | tutorial | other`), `tags`, `summary`,
    `whyItMatters`, and optionally `relatedLesson`, `relatedTool`, `featured: true`.
 3. Optionally write longer text below the frontmatter (shown on its page).
-It appears on /news (grouped by month), in the RSS feed, and the newest three show on Home.
+It appears in Editor's picks (grouped by month) and in `/news/rss.xml`. A pick from the
+last 30 days is also highlighted first in Home's News card.
+
+**Feeds**: `/news/rss.xml` is Editor's picks only (our own content); `/news/radar.xml` is the
+aggregated Radar headlines (title, snippet and link to the source, refreshed hourly).
+
+**Home's News card**: an Editor's pick from the last 30 days, if there is one, highlighted
+first; then the 3 newest Radar headlines (source, relative time, link out); then "See all news".
 
 **Add a tool**
 1. Create `content/tools/<slug>.md`.
@@ -285,18 +301,20 @@ links in the RSS feed are correct.
 
 ## News Radar
 
-The Radar tab on /news shows automatic headlines from AI blogs and feeds, next to the
-curated Posts. It's handled by `lib/radar.ts`:
+The Radar tab (the default on /news) shows automatic headlines from AI blogs and feeds,
+next to the curated Editor's picks. It's handled by `lib/radar.ts`:
 - All enabled sources are fetched in parallel on the server, 5 seconds each at most
   (a source can allow more with `timeout`).
   A source that fails or doesn't parse is skipped and logged (`[radar] Skipped …` in the
-  terminal); the others still show. If every source fails, the tab says so and Posts work as usual.
+  terminal); the others still show. If every source fails, the tab says so and Editor's picks work as usual.
 - Items are cleaned up to title, link, source, date, category and a snippet of at most
   200 characters (no HTML), de-duplicated by link, newest first. Full article text is
   never stored or shown.
 - Results are cached and refreshed at most once an hour (`"use cache"` + `cacheLife`).
   `GET /api/radar` returns the same data as JSON for reuse (e.g. the Lab).
-- Home's News card shows the 2 latest Posts and the newest Radar headline.
+- At the top: "Last updated", then a "Top today" strip of the 3 newest items from official
+  blogs (category `official`: Anthropic, OpenAI, Google DeepMind, Meta AI, Hugging Face) as
+  larger cards (hidden while searching or filtering), then all headlines grouped by day.
 
 **Add a source**: add an entry to `content/news-sources.json`:
 ```json
@@ -479,6 +497,5 @@ from the entry; then list the slug in a track in a `course.json`.
 
 ## Notes
 
-- The six news items are samples (each file says so in a comment); replace them with real news.
 
 @AGENTS.md

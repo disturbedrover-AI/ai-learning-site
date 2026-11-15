@@ -1,46 +1,19 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowUpRight, FilePlus2, Search, WifiOff } from "lucide-react";
+import { ArrowUpRight, FilePlus2, Flame, Search, WifiOff } from "lucide-react";
 import type { Radar, RadarItem } from "@/lib/radar";
 import { hueStyle } from "@/lib/levels";
 import { duration, ease } from "@/lib/motion";
 import { RADAR_CATEGORIES, type RadarCategory } from "@/lib/taxonomy";
 import { Chip } from "@/components/ui/Chip";
+import { Stagger, StaggerItem } from "@/components/motion/Stagger";
 import { MakePostDialog } from "./MakePostDialog";
+import { dayLabel, timeAgo, useNow } from "./time";
 
-// "Now", refreshed every minute. Null while rendering on the server, so times
-// like "5 min ago" are only worked out in the visitor's browser (and timezone).
-let now: number | null = null;
-function subscribeToClock(onChange: () => void) {
-  const timer = setInterval(() => {
-    now = Date.now();
-    onChange();
-  }, 60_000);
-  return () => clearInterval(timer);
-}
-const useNow = () => useSyncExternalStore(subscribeToClock, () => (now ??= Date.now()), () => null);
-
-export function timeAgo(iso: string, current: number) {
-  const minutes = Math.max(0, Math.round((current - new Date(iso).getTime()) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.round(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
-}
-
-function dayLabel(iso: string, current: number) {
-  const day = new Date(iso);
-  const today = new Date(current);
-  const yesterday = new Date(current - 86_400_000);
-  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-  if (same(day, today)) return "Today";
-  if (same(day, yesterday)) return "Yesterday";
-  return new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" }).format(day);
-}
+/** How many of the newest official-blog items the "Top today" strip shows. */
+const TOP_COUNT = 3;
 
 /** Radar: automatic headlines grouped by day, with source, category and text filters. */
 export function RadarList({ radar, canDraft }: { radar: Radar; canDraft: boolean }) {
@@ -57,7 +30,7 @@ export function RadarList({ radar, canDraft }: { radar: Radar; canDraft: boolean
         <p className="mt-4 font-display text-xl font-bold text-foreground">We couldn&apos;t reach the news sources</p>
         <p className="mx-auto mt-2 max-w-md text-sm text-muted">
           The Radar collects headlines from AI blogs and feeds, and none of them answered just now. It tries again
-          automatically; meanwhile the curated Posts are all still here.
+          automatically; meanwhile the Editor&apos;s picks are all still here.
         </p>
       </div>
     );
@@ -83,16 +56,69 @@ export function RadarList({ radar, canDraft }: { radar: Radar; canDraft: boolean
     }
   }
   const failed = radar.sources.filter((s) => !s.ok);
+  // The newest items from the official AI labs' own blogs (hidden while filtering).
+  const top = radar.items.filter((i) => i.category === "official").slice(0, TOP_COUNT);
+  const filtering = !!(q || source || category);
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
-        <p aria-live="polite">
-          {current ? `Last updated ${timeAgo(radar.fetchedAt, current)}` : " "} · {radar.items.length} headlines from{" "}
-          {sources.length} sources
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p
+          aria-live="polite"
+          className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-border bg-surface px-4 py-2 text-sm text-muted"
+        >
+          <span aria-hidden className="size-2 rounded-full bg-success" />
+          <span>
+            Last updated{" "}
+            <strong className="font-semibold text-foreground">{current ? timeAgo(radar.fetchedAt, current) : "…"}</strong>
+          </span>
+          <span aria-hidden>·</span>
+          <span>
+            {radar.items.length} headlines from {sources.length} sources
+          </span>
         </p>
-        {failed.length > 0 && <p className="text-xs">Couldn&apos;t reach: {failed.map((s) => s.name).join(", ")}</p>}
+        {failed.length > 0 && <p className="text-xs text-muted">Couldn&apos;t reach: {failed.map((s) => s.name).join(", ")}</p>}
       </div>
+
+      {!filtering && top.length > 0 && (
+        <section aria-labelledby="top-today" className="mt-8">
+          <h3 id="top-today" className="flex items-center gap-2 font-display text-2xl font-bold text-foreground">
+            <Flame className="size-5 text-accent" aria-hidden /> Top today
+          </h3>
+          <p className="mt-1 text-sm text-muted">The newest posts from the AI labs&apos; own blogs.</p>
+          <Stagger className="mt-4 grid gap-4 md:grid-cols-3">
+            {top.map((item) => (
+              <StaggerItem key={item.id}>
+                <article
+                  style={hueStyle(RADAR_CATEGORIES[item.category].hue)}
+                  className="group relative flex h-full flex-col rounded-3xl border border-border bg-surface p-6 transition-[border-color,box-shadow] hover:border-level/50 hover:ring-4 hover:ring-level/10"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <span className="rounded-full bg-level/10 px-2 py-0.5 font-semibold text-level">{item.source}</span>
+                    {current && <time dateTime={item.publishedAt}>{timeAgo(item.publishedAt, current)}</time>}
+                  </div>
+                  <h4 className="mt-3 font-display text-lg leading-snug font-bold text-foreground">
+                    {/* The title link covers the card. */}
+                    <a
+                      href={item.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="after:absolute after:inset-0 after:rounded-3xl group-hover:text-accent"
+                    >
+                      {item.title}
+                      <span className="sr-only"> (opens {item.source} in a new tab)</span>
+                    </a>
+                  </h4>
+                  {item.snippet && <p className="mt-2 line-clamp-3 flex-1 text-sm text-muted">{item.snippet}</p>}
+                  <ArrowUpRight className="mt-4 size-4 text-muted group-hover:text-accent" aria-hidden />
+                </article>
+              </StaggerItem>
+            ))}
+          </Stagger>
+        </section>
+      )}
+
+      <h3 className="mt-12 font-display text-2xl font-bold text-foreground">All headlines</h3>
 
       <div className="mt-4 space-y-3">
         <div className="relative max-w-md">

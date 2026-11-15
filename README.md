@@ -5,8 +5,8 @@ intelligence:
 
 - **Learn**: courses made of short lessons, climbing four levels from Foundations to
   building things, with interactive explainers, quizzes and a glossary.
-- **News**: curated posts that explain why each story matters, plus a **Radar** of
-  fresh headlines pulled automatically from AI blogs and feeds.
+- **News**: a **Radar** of fresh headlines pulled automatically from AI blogs and feeds,
+  plus **Editor's picks**: curated posts that explain why each story matters.
 - **Tools**: a hand-picked directory of AI tools, focused on free and open-source ones.
 - **Lab**: a private workspace for the owner and invited members (experiments, tips,
   notes and snippets), stored in Supabase.
@@ -47,7 +47,7 @@ examples are in [`content/README.md`](content/README.md); step-by-step guides ar
 | A course or track | Copy a folder in `content/courses/` and edit `course.json` | "Learn section" → Add a course / Add a track |
 | A glossary term | Add `content/glossary/<term>.json` | "Learn section" → Add a glossary term |
 | An interactive explainer | Add a component in `components/explainers/` and one line in `registry.ts` | "Learn section" → Add an explainer |
-| A news post | Add `content/news/<yyyy-mm-dd>-<slug>.md` | "News and tools" → Add a news item |
+| An Editor's pick (news post) | Copy `content/news/_template.md` to `content/news/<yyyy-mm-dd>-<slug>.md` | "News and tools" → Add an Editor's pick |
 | A Radar source | Add an entry to `content/news-sources.json` | "News Radar" → Add a source |
 | A tool | Add `content/tools/<slug>.md` | "News and tools" → Add a tool |
 | A theme | Add a block to `app/themes.css` and one line to `lib/themes.ts` | "Theme rules" |

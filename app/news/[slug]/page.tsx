@@ -20,7 +20,9 @@ import "@/components/learn/lesson.css";
 type Props = PageProps<"/news/[slug]">;
 
 export function generateStaticParams() {
-  return getCheckedNews().map((item) => ({ slug: item.slug }));
+  const slugs = getCheckedNews().map((item) => ({ slug: item.slug }));
+  // Next needs at least one entry; with no picks yet, a placeholder that shows "not found".
+  return slugs.length ? slugs : [{ slug: "__none__" }];
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {

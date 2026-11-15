@@ -180,7 +180,11 @@ The file name is the term's ID (used in links: `/learn/glossary#token`).
 | `aliases`    | no       | list of other names for the term (used for search and linking) |
 | `related`    | no       | list of other glossary file names       |
 
-## news/ — Markdown (`.md`)
+## news/ — Editor's picks, Markdown (`.md`)
+
+Your own curated posts (the automatic headlines come from `news-sources.json`, see
+CLAUDE.md "News Radar"). Copy `news/_template.md` to start one. Only picks from the last
+12 months show by default (older ones behind "Show older").
 
 One file per item, named `<yyyy-mm-dd>-<slug>.md`, e.g. `2024-07-23-llama-3-1.md`.
 The part after the date is its web address: `/news/llama-3-1`. Text below the

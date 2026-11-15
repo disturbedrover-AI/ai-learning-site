@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, BookOpen, Newspaper, Radar, Wrench } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BookOpen, Newspaper, Wrench } from "lucide-react";
 import { Constellation } from "@/components/brand/Constellation";
 import { Lift } from "@/components/motion/Lift";
 import { Reveal } from "@/components/motion/Reveal";
@@ -7,10 +7,12 @@ import { Stagger, StaggerItem } from "@/components/motion/Stagger";
 import { ButtonLink } from "@/components/ui/Button";
 import { LessonIcon } from "@/components/learn/LessonIcon";
 import { ProgressMeter } from "@/components/learn/ProgressMeter";
-import { formatDate, TypeBadge } from "@/components/news/NewsCard";
+import { TypeBadge } from "@/components/news/NewsCard";
+import { TimeAgo } from "@/components/news/time";
 import { ToolLogo } from "@/components/tools/ToolParts";
 import { getTools } from "@/lib/content";
 import { courseStats, getCourses } from "@/lib/courses";
+import { getNewsCutoffs } from "@/lib/news-dates";
 import { getRadar } from "@/lib/radar";
 import { getCheckedNews } from "@/lib/related";
 import { hueStyle } from "@/lib/levels";
@@ -40,9 +42,11 @@ export default async function HomePage() {
   // Featured: published courses only, even when drafts are being previewed.
   const featured = getCourses({ drafts: false });
   const [learn, news, tools] = sections;
-  const latestNews = getCheckedNews().slice(0, 2);
-  // The newest automatic headline (cached; empty if the sources couldn't be reached).
-  const radarHeadline = (await getRadar()).items[0];
+  // News card: an Editor's pick from the last 30 days (if any), then the 3 newest Radar
+  // headlines. Both cached: the Radar refreshes at most hourly, the date limit daily.
+  const [radar, cutoffs] = await Promise.all([getRadar(), getNewsCutoffs()]);
+  const recentPick = getCheckedNews().find((item) => item.date >= cutoffs.recent);
+  const radarHeadlines = radar.items.slice(0, 3);
   const featuredTools = getTools()
     .filter((t) => t.featured)
     .slice(0, 3);
@@ -167,36 +171,42 @@ export default async function HomePage() {
           <StaggerItem>
             <SideCard section={news}>
               <ul className="mt-4 space-y-3">
-                {latestNews.map((item) => (
-                  <li key={item.slug}>
-                    <Link href={`/news/${item.slug}`} className="group/item block">
+                {recentPick && (
+                  <li className="rounded-2xl border border-accent/30 bg-accent/[0.06] p-3">
+                    <Link href={`/news/${recentPick.slug}`} className="group/item block">
                       <span className="flex items-center gap-2 text-xs text-muted">
-                        <TypeBadge type={item.type} />
-                        {formatDate(item.date)}
+                        <span className="font-semibold text-accent">Editor&apos;s pick</span>
+                        <TypeBadge type={recentPick.type} />
                       </span>
-                      <span className="mt-1 line-clamp-2 block text-sm leading-snug font-medium text-foreground transition-colors group-hover/item:text-accent">
-                        {item.title}
+                      <span className="mt-1 line-clamp-2 block text-sm leading-snug font-semibold text-foreground transition-colors group-hover/item:text-accent">
+                        {recentPick.title}
                       </span>
                     </Link>
                   </li>
-                ))}
-                {radarHeadline && (
-                  <li className="border-t border-border pt-3">
-                    <a href={radarHeadline.link} target="_blank" rel="noopener noreferrer" className="group/item block">
-                      <span className="flex items-center gap-2 text-xs text-muted">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 font-semibold text-foreground">
-                          <Radar className="size-3" aria-hidden /> Radar
-                        </span>
-                        {radarHeadline.source}
+                )}
+                {radarHeadlines.map((item) => (
+                  <li key={item.id}>
+                    <a href={item.link} target="_blank" rel="noopener noreferrer" className="group/item block">
+                      <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+                        <span className="font-semibold text-foreground">{item.source}</span>
+                        <TimeAgo iso={item.publishedAt} />
                       </span>
                       <span className="mt-1 line-clamp-2 block text-sm leading-snug font-medium text-foreground transition-colors group-hover/item:text-accent">
-                        {radarHeadline.title}
+                        {item.title}
                         <ArrowUpRight className="ml-0.5 inline size-3.5 text-muted" aria-hidden />
+                        <span className="sr-only"> (opens {item.source} in a new tab)</span>
                       </span>
                     </a>
                   </li>
+                ))}
+                {!recentPick && radarHeadlines.length === 0 && (
+                  <li className="text-sm text-muted">Fresh headlines will appear here shortly.</li>
                 )}
               </ul>
+              <Link href="/news" className="group mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-accent">
+                See all news
+                <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden />
+              </Link>
             </SideCard>
           </StaggerItem>
 

@@ -5,39 +5,39 @@ import { motion } from "framer-motion";
 import { Newspaper, Radar } from "lucide-react";
 import { slide } from "@/lib/motion";
 
-type Tab = "posts" | "radar";
+type Tab = "radar" | "picks";
 
-// The open tab lives in the address (#radar), so links and the back button work.
-const readTab = (): Tab => (window.location.hash === "#radar" ? "radar" : "posts");
+// The open tab lives in the address (#picks for Editor's picks; nothing or #radar for
+// the Radar), so links and the back button work.
+const readTab = (): Tab => (window.location.hash === "#picks" ? "picks" : "radar");
 function subscribeToHash(onChange: () => void) {
   window.addEventListener("hashchange", onChange);
   return () => window.removeEventListener("hashchange", onChange);
 }
 
 /**
- * "Posts" (curated, the default) and "Radar" (automatic headlines). Both panels
- * are rendered on the server; this only switches which one shows. #radar in the
- * address opens the Radar tab.
+ * "Radar" (automatic headlines, the default) and "Editor's picks" (curated posts).
+ * Both panels are rendered on the server; this only switches which one shows.
  */
 export function NewsTabs({
-  posts,
   radar,
+  picks,
   radarCount,
 }: {
-  posts: React.ReactNode;
   radar: React.ReactNode;
+  picks: React.ReactNode;
   radarCount: number;
 }) {
-  const tab = useSyncExternalStore(subscribeToHash, readTab, () => "posts" as Tab);
+  const tab = useSyncExternalStore(subscribeToHash, readTab, () => "radar" as Tab);
 
   const choose = (next: Tab) => {
-    history.replaceState(null, "", next === "radar" ? "#radar" : window.location.pathname);
+    history.replaceState(null, "", next === "picks" ? "#picks" : window.location.pathname);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
 
   const tabs = [
-    { id: "posts" as const, label: "Posts", icon: Newspaper, hint: "Curated, with why each one matters" },
     { id: "radar" as const, label: "Radar", icon: Radar, hint: `${radarCount} fresh headlines from AI sources` },
+    { id: "picks" as const, label: "Editor's picks", icon: Newspaper, hint: "Curated, with why each one matters" },
   ];
 
   return (
@@ -67,11 +67,11 @@ export function NewsTabs({
           </button>
         ))}
       </div>
-      <div id="panel-posts" role="tabpanel" aria-labelledby="tab-posts" hidden={tab !== "posts"} className="pt-10">
-        {posts}
-      </div>
       <div id="panel-radar" role="tabpanel" aria-labelledby="tab-radar" hidden={tab !== "radar"} className="pt-10">
         {radar}
+      </div>
+      <div id="panel-picks" role="tabpanel" aria-labelledby="tab-picks" hidden={tab !== "picks"} className="pt-10">
+        {picks}
       </div>
     </div>
   );
