@@ -8,6 +8,7 @@ intelligence:
 - **News**: a **Radar** of fresh headlines pulled automatically from AI blogs and feeds,
   plus **Editor's picks**: curated posts that explain why each story matters.
 - **Tools**: a hand-picked directory of AI tools, focused on free and open-source ones.
+- **Blog**: longer posts, written and published from the Lab editor and stored in Supabase.
 - **Lab**: a private workspace for the owner and invited members (experiments, tips,
   notes and snippets), stored in Supabase.
 
@@ -51,6 +52,7 @@ examples are in [`content/README.md`](content/README.md); step-by-step guides ar
 | A Radar source | Add an entry to `content/news-sources.json` | "News Radar" → Add a source |
 | A tool | Add `content/tools/<slug>.md` | "News and tools" → Add a tool |
 | A theme | Add a block to `app/themes.css` and one line to `lib/themes.ts` | "Theme rules" |
+| A blog post | /lab → New blog post, then flip Visibility to Published (needs the blog migration) | "Blog" |
 
 ## Deploying
 

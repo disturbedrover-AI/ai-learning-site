@@ -3,8 +3,8 @@
 ## Purpose
 
 A website that helps non-technical people learn about artificial intelligence:
-plain-English lessons, a glossary, curated news, a directory of AI tools, and
-(later) a members-only Lab for hands-on experiments. The owner is not a
+plain-English lessons, a glossary, curated news, a directory of AI tools, a public
+Blog, and a members-only Lab for hands-on experiments. The owner is not a
 developer, so explain changes in simple terms.
 
 ## Stack
@@ -44,12 +44,17 @@ app/                  Pages. Each folder is a web address (app/learn → /learn)
   api/radar/          GET /api/radar: the Radar headlines as JSON.
   api/keep-alive/     GET /api/keep-alive: daily Supabase keep-alive (Vercel Cron, needs CRON_SECRET).
   tools/              Tool directory (page.tsx) and tool pages ([slug]/).
+  blog/               The public Blog (posts in Supabase): list (page.tsx), posts ([slug]/), rss.xml/.
   lab/                The private Lab: home (page.tsx), entries ([slug]/), editor (new/, [slug]/edit/),
-                      members (members/), server actions (actions.tsx).
-  robots.ts sitemap.ts  /robots.txt and /sitemap.xml (public pages only; the Lab is excluded).
+                      blog post editor (blog/[slug]/edit/), members (members/), server actions (actions.tsx).
+  robots.ts sitemap.ts  /robots.txt and /sitemap.xml (public pages only; the Lab is excluded,
+                      the Blog only when SITE_INDEXING is on).
 components/
   layout/             Header, Footer, Logo.
-  lab/                LabHome, LabEditor, MembersManager, LabGate, PromoteToLesson, badges, lab.css.
+  lab/                LabHome, LabEditor, MembersManager, LabGate, PromoteToLesson, badges, lab.css,
+                      BlogFields (Publish switch, cover image) and blogImages.ts (uploads to Storage).
+  blog/               PostParts (PostCard, CategoryChip, PostMeta), BlogCover, BlogBrowser (search,
+                      category filter), ShareLink.
   auth/               AuthProvider (who's signed in), LoginForm, AccountView, AccountMenu, Avatar,
                       AccountsUnavailable (shown while Supabase is down).
   theme/              Theme provider and theme switcher.
@@ -72,13 +77,16 @@ content/              ALL site content as files (see content/README.md for schem
   news-sources.json   Feeds the Radar reads (see "News Radar" below).
   tools/              Markdown, one file per tool: <slug>.md.
 lib/
-  supabase/           config.ts (env keys, 3-second fetch, health ping), client.ts (browser),
+  supabase/           config.ts (env keys, time-limited fetch, health ping), client.ts (browser),
                       server.ts (server; reads cookies), health.ts (is Supabase reachable?).
   auth/               providers.ts (sign-in options), roles.ts (role names, hasRole),
                       server.ts (getUser, getRole, requireRole – server only),
                       permissions.ts (canDraftPosts: who sees "Make this a post").
   lab/                model.ts (kinds, statuses, types, experiment template),
                       server.ts (getLabAccess, requireLabOwner, entry/member queries).
+  blog/               model.ts (post type, image limits, category colours), server.ts (cached public
+                      reads, the "blog" cache tag, owner queries for the Lab).
+  indexing.ts         SITE_INDEXING: may search engines index the Blog?
   site.ts             Site name, description, navigation items.
   themes.ts           List of themes shown in the switcher.
   motion.ts           ALL animation presets (timings, easing, variants, theme cross-fade).
@@ -361,8 +369,9 @@ button and progress stays in the browser.
 - `SUPABASE_SECRET_KEY`: the server-side Supabase key (server only, never `NEXT_PUBLIC_`).
   Used by the daily keep-alive; optional.
 - `CRON_SECRET`: protects `/api/keep-alive` (see "Keep-alive" below). Required on Vercel.
-- `NEXT_PUBLIC_SITE_URL`: the site's public address (used in the RSS feed). Optional on
-  Vercel: without it, Vercel's own production address is used (`lib/site.ts`).
+- `NEXT_PUBLIC_SITE_URL`: the site's public address (used in the RSS feeds and link previews).
+  Optional on Vercel: without it, Vercel's own production address is used (`lib/site.ts`).
+- `SITE_INDEXING`: `true` lets search engines index the Blog (see "Blog" below). Off by default.
 Restart `npm run dev` after changing `.env.local`.
 
 **One-time setup in the Supabase dashboard**
@@ -392,8 +401,8 @@ project → Settings → Cron Jobs. To test locally:
 `curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/keep-alive`.
 
 **When Supabase is down** (paused project, network problem, or too slow):
-- Every Supabase request has a 3-second limit (`supabaseFetch` in `lib/supabase/config.ts`,
-  used by all clients), so pages never hang on it.
+- Every Supabase request has a time limit (`SUPABASE_TIMEOUT_MS`, 10 seconds, in
+  `lib/supabase/config.ts`; image uploads get 60 seconds), used by all clients, so pages never hang on it.
 - Reachability is checked with Supabase's auth health endpoint: on the server by
   `isSupabaseReachable()` in `lib/supabase/health.ts` (answer refreshed in the background every
   30 seconds; only the very first check after a restart is waited for), and in the browser by
@@ -480,6 +489,57 @@ from the entry; then list the slug in a track in a `course.json`.
 **Privacy**: Lab pages are rendered per request (never prerendered with content), marked
 `noindex` (page metadata and an `X-Robots-Tag` header from `proxy.ts`), blocked in
 `robots.txt`, and never in the sitemap or RSS feed.
+
+## Blog
+
+A public blog at `/blog`, written in the Lab editor. Unlike lessons and news, posts are
+stored in Supabase (not `content/`) so they can be written and published from the site.
+Set up by `supabase/migrations/20261119120000_blog.sql` (run it in the SQL editor after the
+accounts and Lab migrations, the same way).
+
+**Data**
+- Table `blog_posts`: `id`, `author_id`, `title`, `slug` (unique, from the title), `excerpt`
+  (up to 400 characters), `body` (Markdown), `cover_image_url`, `category` (free text),
+  `tags` (list), `status` (`draft | published`), `published_at`, `created_at`, `updated_at`,
+  `source_url` (empty; for posts imported from elsewhere later), `reading_minutes`.
+- A database trigger works out `reading_minutes` on every save (about 200 words a minute,
+  at least 1), updates `updated_at`, and sets `published_at` the first time a post is published.
+- Rules (row level security): anyone can read published posts; only the `owner` role can
+  read drafts and add, change or delete posts.
+- Storage bucket `blog` (public read): cover images in `covers/`, pictures in posts in `posts/`.
+  Images only (PNG, JPEG, WebP, GIF, AVIF), 5 MB each at most; only the owner can upload.
+
+**Write and publish a post** (owner)
+1. /lab → **New blog post** (or New entry and pick Kind "Blog post (public)").
+2. Write the title, an excerpt (shown on cards, Home and link previews), a category (pick an
+   existing one or type a new one), tags, and the text in Markdown on the left (live preview on
+   the right). The same lesson blocks as Lab entries work (`KeyPoint`, `Example`, `Definition`…;
+   not `Quiz`). **Image** above the editor uploads a picture and puts it in the text.
+3. **Cover image** → Upload image. Wide (16:9) pictures look best.
+4. It saves as a private draft automatically. While it's a draft its address follows the title.
+5. Flip **Visibility** to Published: it saves and goes live on /blog, Home and the RSS feed
+   straight away. From then on the address stays fixed, and changes go live only when you
+   press **Save** (or Ctrl/Cmd+S); there's no autosave for a live post.
+6. To take a post down, flip the switch back to Draft. **Delete post** at the bottom removes it
+   for good (its images stay in the bucket).
+Blog posts appear in the Lab list with a "Published" or "Draft" badge (Kinds → Blog posts);
+only the owner sees them there. Edit one at `/lab/blog/<slug>/edit`.
+
+**Public pages**
+- `/blog`: all published posts, newest first (the newest larger), with search and a category
+  filter. `/blog/<slug>`: the post with cover, date, category, reading time, tags, a Copy link /
+  Share button, older/newer links, and Open Graph + Twitter tags for link previews.
+- Home: "Latest from the blog" sits directly below the hero: the newest post large, the next
+  two beside it, and "See all posts". Hidden until the first post is published.
+- `/blog/rss.xml`: the published posts (title, excerpt, cover).
+- Caching: public reads (`lib/blog/server.ts`) use a cookie-less "visitor" connection, are cached
+  with the tag `blog` and refreshed at most every 10 minutes; saving or deleting a published post
+  refreshes them at once (`updateTag("blog")` in `app/lab/actions.tsx`). If Supabase doesn't
+  answer, the blog shows as empty and tries again within a minute; Home hides the section.
+- Search engines: the Blog is `noindex` and blocked in `robots.txt` unless `SITE_INDEXING=true`;
+  then it's indexable and listed in the sitemap. The rest of the site isn't affected by it.
+- Covers from the `blog` bucket are resized by `next/image` (`images.remotePatterns` in
+  `next.config.ts`, built from `NEXT_PUBLIC_SUPABASE_URL`).
 
 ## Standing rules
 

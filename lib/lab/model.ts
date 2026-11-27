@@ -58,4 +58,4 @@ export const EXPERIMENT_SECTIONS = ["Goal", "Setup", "What I tried", "Result", "
 export const EXPERIMENT_TEMPLATE = EXPERIMENT_SECTIONS.map((s) => `## ${s}\n\n`).join("");
 
 /** Words that can't be entry slugs, because /lab/<word> is already a page. */
-export const RESERVED_SLUGS = ["new", "members"];
+export const RESERVED_SLUGS = ["new", "members", "blog"];

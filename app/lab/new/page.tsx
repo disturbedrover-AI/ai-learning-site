@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { LabEditor } from "@/components/lab/LabEditor";
+import { isEditorKind, LabEditor } from "@/components/lab/LabEditor";
+import { getBlogCategories } from "@/lib/blog/server";
 import { getLabFacets, requireLabOwner } from "@/lib/lab/server";
-import { LAB_KINDS, type LabKind } from "@/lib/lab/model";
 import "@/components/learn/lesson.css";
 import "@/components/lab/lab.css";
 
@@ -20,13 +20,13 @@ export default function NewLabEntryPage(props: PageProps<"/lab/new">) {
 
 async function NewEntry({ searchParams }: Pick<PageProps<"/lab/new">, "searchParams">) {
   const access = await requireLabOwner("/lab/new");
-  const { collections } = await getLabFacets(access.supabase);
+  const [{ collections }, categories] = await Promise.all([getLabFacets(access.supabase), getBlogCategories(access.supabase)]);
   const kind = (await searchParams).kind;
   return (
     <LabEditor
-      entry={null}
       collections={collections.map((c) => c.name)}
-      initialKind={typeof kind === "string" && kind in LAB_KINDS ? (kind as LabKind) : "note"}
+      categories={categories}
+      initialKind={isEditorKind(kind) ? kind : "note"}
     />
   );
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, BookOpen, Newspaper, Wrench } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BookOpen, Newspaper, PenLine, Wrench } from "lucide-react";
+import { PostCard } from "@/components/blog/PostParts";
 import { Constellation } from "@/components/brand/Constellation";
 import { Lift } from "@/components/motion/Lift";
 import { Reveal } from "@/components/motion/Reveal";
@@ -10,6 +11,7 @@ import { ProgressMeter } from "@/components/learn/ProgressMeter";
 import { TypeBadge } from "@/components/news/NewsCard";
 import { TimeAgo } from "@/components/news/time";
 import { ToolLogo } from "@/components/tools/ToolParts";
+import { getPublishedPosts } from "@/lib/blog/server";
 import { getTools } from "@/lib/content";
 import { courseStats, getCourses } from "@/lib/courses";
 import { getNewsCutoffs } from "@/lib/news-dates";
@@ -44,7 +46,9 @@ export default async function HomePage() {
   const [learn, news, tools] = sections;
   // News card: an Editor's pick from the last 30 days (if any), then the 3 newest Radar
   // headlines. Both cached: the Radar refreshes at most hourly, the date limit daily.
-  const [radar, cutoffs] = await Promise.all([getRadar(), getNewsCutoffs()]);
+  // The blog is cached too: every 10 minutes, and straight away when a post is published.
+  const [radar, cutoffs, posts] = await Promise.all([getRadar(), getNewsCutoffs(), getPublishedPosts()]);
+  const [leadPost, ...morePosts] = posts.slice(0, 3);
   const recentPick = getCheckedNews().find((item) => item.date >= cutoffs.recent);
   const radarHeadlines = radar.items.slice(0, 3);
   const featuredTools = getTools()
@@ -104,6 +108,36 @@ export default async function HomePage() {
           </Reveal>
         </div>
       </section>
+
+      {/* Latest from the blog: hidden entirely until the first post is published. */}
+      {leadPost && (
+        <section aria-labelledby="home-blog" className="mx-auto mb-20 max-w-6xl px-4 sm:px-6">
+          <Reveal className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="flex items-center gap-2 text-xs font-semibold tracking-[0.14em] text-accent uppercase">
+                <PenLine className="size-4" aria-hidden /> Blog
+              </p>
+              <h2 id="home-blog" className="mt-2 text-3xl font-bold text-foreground sm:text-4xl">
+                Latest from the blog
+              </h2>
+            </div>
+            <Link href="/blog" className="group inline-flex items-center gap-1.5 text-sm font-semibold text-accent">
+              See all posts
+              <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden />
+            </Link>
+          </Reveal>
+          <Stagger className={`mt-6 grid gap-4 ${morePosts.length ? "sm:grid-cols-2 lg:grid-cols-3 lg:grid-rows-2" : ""}`}>
+            <StaggerItem className={morePosts.length ? "sm:col-span-2 lg:row-span-2" : ""}>
+              <PostCard post={leadPost} size="large" priority wide={!morePosts.length} />
+            </StaggerItem>
+            {morePosts.map((post) => (
+              <StaggerItem key={post.id}>
+                <PostCard post={post} />
+              </StaggerItem>
+            ))}
+          </Stagger>
+        </section>
+      )}
 
       <section className="mx-auto max-w-6xl px-4 sm:px-6">
         <Stagger className="grid gap-4 md:grid-cols-3 md:grid-rows-2">

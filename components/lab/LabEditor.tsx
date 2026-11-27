@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Check, Eye, Loader2, Plus, Save, Trash2, X } from "lucide-react";
-import { deleteEntry, previewBody, saveEntry } from "@/app/lab/actions";
+import { ArrowLeft, Check, Eye, ImagePlus, Loader2, Plus, Save, Trash2, X } from "lucide-react";
+import { deleteBlogPost, deleteEntry, previewBody, saveBlogPost, saveEntry } from "@/app/lab/actions";
 import {
   EXPERIMENT_SECTIONS,
   EXPERIMENT_TEMPLATE,
@@ -15,14 +15,29 @@ import {
   type LabKind,
   type LabStatus,
 } from "@/lib/lab/model";
+import type { BlogPost } from "@/lib/blog/model";
 import { Button } from "@/components/ui/Button";
+import { BlogCoverField, BlogPublishToggle } from "./BlogFields";
+import { uploadBlogImage } from "./blogImages";
 
 const AUTOSAVE_MS = 3000;
 const PREVIEW_MS = 600;
 
-type Draft = Omit<LabEntryInput, "id">;
+/** What the editor writes: a Lab entry (experiment, tip, note, snippet) or a public blog post. */
+export type EditorKind = LabKind | "blog";
+export const isEditorKind = (kind: unknown): kind is EditorKind =>
+  typeof kind === "string" && (kind === "blog" || kind in LAB_KINDS);
 
-const blank = (kind: LabKind): Draft => ({
+type Draft = Omit<LabEntryInput, "id" | "kind"> & {
+  kind: EditorKind;
+  // Blog posts only.
+  excerpt: string;
+  category: string;
+  coverImageUrl: string;
+  published: boolean;
+};
+
+const blank = (kind: EditorKind): Draft => ({
   kind,
   title: "",
   body: kind === "experiment" ? EXPERIMENT_TEMPLATE : "",
@@ -31,46 +46,78 @@ const blank = (kind: LabKind): Draft => ({
   collection: "",
   pinned: false,
   links: [],
+  excerpt: "",
+  category: "",
+  coverImageUrl: "",
+  published: false,
 });
+
+function fromEntry(entry: LabEntry): Draft {
+  return {
+    ...blank(entry.kind),
+    title: entry.title,
+    body: entry.body,
+    status: entry.status,
+    tags: entry.tags,
+    collection: entry.collection ?? "",
+    pinned: entry.pinned,
+    links: entry.links,
+  };
+}
+
+function fromPost(post: BlogPost): Draft {
+  return {
+    ...blank("blog"),
+    title: post.title,
+    body: post.body,
+    tags: post.tags,
+    excerpt: post.excerpt,
+    category: post.category ?? "",
+    coverImageUrl: post.cover_image_url ?? "",
+    published: post.status === "published",
+  };
+}
 
 /**
  * The Lab editor (owner only): Markdown on the left, live preview on the right.
  * Saves automatically a few seconds after you stop typing, and straight away with
  * Ctrl/Cmd+S. A new entry is created on its first save (as a draft unless you
  * pick another status).
+ *
+ * Kind "Blog post" writes a public blog post instead (table blog_posts): excerpt,
+ * category, cover image and a Publish switch. A draft post autosaves like an entry;
+ * once published, changes go live only when you press Save.
  */
 export function LabEditor({
-  entry,
+  entry = null,
+  post = null,
   collections,
+  categories = [],
   initialKind = "note",
 }: {
-  entry: LabEntry | null;
+  entry?: LabEntry | null;
+  post?: BlogPost | null;
   collections: string[];
-  initialKind?: LabKind;
+  categories?: string[];
+  initialKind?: EditorKind;
 }) {
   const router = useRouter();
-  const [id, setId] = useState(entry?.id);
-  const [slug, setSlug] = useState(entry?.slug);
-  const [draft, setDraft] = useState<Draft>(() =>
-    entry
-      ? {
-          kind: entry.kind,
-          title: entry.title,
-          body: entry.body,
-          status: entry.status,
-          tags: entry.tags,
-          collection: entry.collection ?? "",
-          pinned: entry.pinned,
-          links: entry.links,
-        }
-      : blank(initialKind),
-  );
+  const existing = entry ?? post;
+  const [id, setId] = useState(existing?.id);
+  const [slug, setSlug] = useState(existing?.slug);
+  const [readingMinutes, setReadingMinutes] = useState(post?.reading_minutes);
+  const [draft, setDraft] = useState<Draft>(() => (entry ? fromEntry(entry) : post ? fromPost(post) : blank(initialKind)));
+  const isBlog = draft.kind === "blog";
+  // A published post is live: its changes wait for an explicit Save.
+  const live = isBlog && draft.published;
   // Each edit bumps the version; the version last saved tells us whether there are unsaved changes.
   const [version, setVersion] = useState(0);
   const [savedVersion, setSavedVersion] = useState(0);
   const [saveState, setSaveState] = useState<{ status: "idle" | "saving" | "saved" | "error"; message?: string; at?: string }>(
-    entry ? { status: "saved", at: entry.updated_at } : { status: "idle" },
+    existing ? { status: "saved", at: existing.updated_at } : { status: "idle" },
   );
+  const [uploading, setUploading] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<React.ReactNode>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const saving = useRef(false);
@@ -81,33 +128,67 @@ export function LabEditor({
     setVersion((v) => v + 1);
   };
 
-  const save = useCallback(async () => {
-    if (saving.current) return;
-    saving.current = true;
-    const savingVersion = version;
-    setSaveState({ status: "saving" });
-    const result = await saveEntry({ ...draft, id });
-    saving.current = false;
-    if (!result.ok) {
-      setSaveState({ status: "error", message: result.error });
-      return;
-    }
-    setSavedVersion(savingVersion);
-    setSaveState({ status: "saved", at: result.updatedAt });
-    if (!id) {
-      // First save of a new entry: from now on, edit it at its own address.
-      setId(result.id);
-      setSlug(result.slug);
-      window.history.replaceState(null, "", `/lab/${result.slug}/edit`);
-    }
-  }, [draft, id, version]);
+  /** Saves everything now. `publish` also switches a blog post to published (true) or draft (false). */
+  const save = useCallback(
+    async (publish?: boolean) => {
+      if (saving.current) return;
+      saving.current = true;
+      const savingVersion = version;
+      setSaveState({ status: "saving" });
 
-  // Autosave a few seconds after the last change.
+      if (draft.kind === "blog") {
+        const result = await saveBlogPost({
+          id,
+          title: draft.title,
+          excerpt: draft.excerpt,
+          body: draft.body,
+          coverImageUrl: draft.coverImageUrl,
+          category: draft.category,
+          tags: draft.tags,
+          published: publish ?? draft.published,
+        });
+        saving.current = false;
+        if (!result.ok) {
+          setSaveState({ status: "error", message: result.error });
+          return;
+        }
+        setSavedVersion(savingVersion);
+        setSaveState({ status: "saved", at: result.updatedAt });
+        setDraft((d) => ({ ...d, published: result.status === "published" }));
+        setReadingMinutes(result.readingMinutes);
+        setId(result.id);
+        if (result.slug !== slug) {
+          // New post, or a draft whose title changed: edit it at its (new) address.
+          setSlug(result.slug);
+          window.history.replaceState(null, "", `/lab/blog/${result.slug}/edit`);
+        }
+        return;
+      }
+
+      const result = await saveEntry({ ...draft, kind: draft.kind, id });
+      saving.current = false;
+      if (!result.ok) {
+        setSaveState({ status: "error", message: result.error });
+        return;
+      }
+      setSavedVersion(savingVersion);
+      setSaveState({ status: "saved", at: result.updatedAt });
+      if (!id) {
+        // First save of a new entry: from now on, edit it at its own address.
+        setId(result.id);
+        setSlug(result.slug);
+        window.history.replaceState(null, "", `/lab/${result.slug}/edit`);
+      }
+    },
+    [draft, id, slug, version],
+  );
+
+  // Autosave a few seconds after the last change (not for live blog posts).
   useEffect(() => {
-    if (!dirty) return;
-    const timer = setTimeout(save, AUTOSAVE_MS);
+    if (!dirty || live) return;
+    const timer = setTimeout(() => void save(), AUTOSAVE_MS);
     return () => clearTimeout(timer);
-  }, [dirty, save]);
+  }, [dirty, live, save]);
 
   // Ctrl/Cmd+S saves now.
   useEffect(() => {
@@ -141,6 +222,20 @@ export function LabEditor({
     };
   }, [draft.body]);
 
+  /** Upload a picture and put it in the text at the cursor. */
+  const insertImage = async (file: File | undefined) => {
+    if (!file) return;
+    setUploading(true);
+    const result = await uploadBlogImage(file, "posts");
+    setUploading(false);
+    if ("error" in result) {
+      setSaveState({ status: "error", message: result.error });
+      return;
+    }
+    const alt = file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").replace(/[[\]]/g, "");
+    insert(`![${alt}](${result.url})\n`);
+  };
+
   /** Insert text at the cursor in the Markdown box. */
   const insert = (text: string) => {
     const box = bodyRef.current;
@@ -161,17 +256,24 @@ export function LabEditor({
     <div className="pt-8">
       {/* Top bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link href={slug ? `/lab/${slug}` : "/lab"} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-foreground">
-          <ArrowLeft className="size-4" aria-hidden /> {slug ? "Back to entry" : "The Lab"}
-        </Link>
+        {isBlog ? (
+          <Link href="/lab?kind=blog" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-foreground">
+            <ArrowLeft className="size-4" aria-hidden /> Blog posts
+          </Link>
+        ) : (
+          <Link href={slug ? `/lab/${slug}` : "/lab"} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-foreground">
+            <ArrowLeft className="size-4" aria-hidden /> {slug ? "Back to entry" : "The Lab"}
+          </Link>
+        )}
         <div className="flex flex-wrap items-center gap-2">
-          <SaveIndicator state={saveState} dirty={dirty} />
-          {slug && (
+          <SaveIndicator state={saveState} dirty={dirty} live={live} />
+          {slug && (!isBlog || draft.published) && (
             <Link
-              href={`/lab/${slug}`}
+              href={isBlog ? `/blog/${slug}` : `/lab/${slug}`}
+              target={isBlog ? "_blank" : undefined}
               className="inline-flex items-center gap-1.5 rounded-full border border-border px-4 py-2 text-sm font-semibold text-foreground hover:border-accent"
             >
-              <Eye className="size-4" aria-hidden /> View
+              <Eye className="size-4" aria-hidden /> {isBlog ? "View on the blog" : "View"}
             </Link>
           )}
           <Button onClick={() => void save()} className="px-4 py-2" title="Save (Ctrl/Cmd+S)">
@@ -193,20 +295,74 @@ export function LabEditor({
         <Field label="Kind">
           <select
             value={draft.kind}
+            // Once saved, an entry can't become a blog post or the other way round (they're stored apart).
+            disabled={!!id && isBlog}
             onChange={(e) => {
-              const kind = e.target.value as LabKind;
+              const kind = e.target.value as EditorKind;
               // An empty experiment starts with its sections.
               update(kind === "experiment" && !draft.body.trim() ? { kind, body: EXPERIMENT_TEMPLATE } : { kind });
             }}
-            className="field"
+            className="field disabled:opacity-70"
           >
             {(Object.keys(LAB_KINDS) as LabKind[]).map((k) => (
-              <option key={k} value={k}>
+              <option key={k} value={k} disabled={!!id && isBlog}>
                 {LAB_KINDS[k].label}
               </option>
             ))}
+            {(!id || isBlog) && <option value="blog">Blog post (public)</option>}
           </select>
         </Field>
+        {isBlog ? (
+          <>
+            <Field label="Category">
+              <input
+                list="blog-categories"
+                value={draft.category}
+                onChange={(e) => update({ category: e.target.value })}
+                placeholder="e.g. Guides"
+                maxLength={60}
+                className="field"
+              />
+              <datalist id="blog-categories">
+                {categories.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Visibility">
+                <BlogPublishToggle
+                  published={draft.published}
+                  busy={saveState.status === "saving"}
+                  readingMinutes={readingMinutes}
+                  onChange={(next) => void save(next)}
+                />
+              </Field>
+            </div>
+            <div className="sm:col-span-2 lg:col-span-4">
+              <Field label={`Excerpt (${draft.excerpt.length}/400)`}>
+                <textarea
+                  value={draft.excerpt}
+                  onChange={(e) => update({ excerpt: e.target.value })}
+                  maxLength={400}
+                  rows={2}
+                  placeholder="One or two sentences shown on the blog list, on Home and in link previews."
+                  className="field resize-y"
+                />
+              </Field>
+            </div>
+            <div className="sm:col-span-2 lg:col-span-4">
+              <Field label="Cover image">
+                <BlogCoverField
+                  url={draft.coverImageUrl}
+                  onChange={(coverImageUrl) => update({ coverImageUrl })}
+                  onError={(message) => setSaveState({ status: "error", message })}
+                />
+              </Field>
+            </div>
+          </>
+        ) : (
+          <>
         <Field label="Status">
           <select value={draft.status} onChange={(e) => update({ status: e.target.value as LabStatus })} className="field">
             {(Object.keys(LAB_STATUSES) as LabStatus[]).map((s) => (
@@ -237,6 +393,8 @@ export function LabEditor({
             Show at the top
           </label>
         </Field>
+          </>
+        )}
         <div className="sm:col-span-2 lg:col-span-4">
           <Field label="Tags">
             <TagInput tags={draft.tags} onChange={(tags) => update({ tags })} />
@@ -247,12 +405,38 @@ export function LabEditor({
       {/* Templates */}
       <div className="mt-6 flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-xs font-semibold text-muted">Insert</span>
-        <TemplateButton onClick={() => insert(EXPERIMENT_TEMPLATE)}>Experiment template</TemplateButton>
-        {EXPERIMENT_SECTIONS.map((s) => (
-          <TemplateButton key={s} onClick={() => insert(`## ${s}\n\n`)}>
-            {s}
-          </TemplateButton>
-        ))}
+        {isBlog ? (
+          <>
+            <TemplateButton onClick={() => imageInput.current?.click()}>
+              {uploading ? (
+                <Loader2 className="mr-1 inline size-3.5 animate-spin align-[-2px]" aria-hidden />
+              ) : (
+                <ImagePlus className="mr-1 inline size-3.5 align-[-2px]" aria-hidden />
+              )}
+              {uploading ? "Uploading…" : "Image"}
+            </TemplateButton>
+            <input
+              ref={imageInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+              className="hidden"
+              onChange={(e) => {
+                void insertImage(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <TemplateButton onClick={() => insert("## ")}>Section heading</TemplateButton>
+          </>
+        ) : (
+          <>
+            <TemplateButton onClick={() => insert(EXPERIMENT_TEMPLATE)}>Experiment template</TemplateButton>
+            {EXPERIMENT_SECTIONS.map((s) => (
+              <TemplateButton key={s} onClick={() => insert(`## ${s}\n\n`)}>
+                {s}
+              </TemplateButton>
+            ))}
+          </>
+        )}
         <TemplateButton onClick={() => insert("<KeyPoint>\n  \n</KeyPoint>\n")}>KeyPoint</TemplateButton>
         <TemplateButton onClick={() => insert('<Example title="">\n  \n</Example>\n')}>Example</TemplateButton>
       </div>
@@ -275,6 +459,7 @@ export function LabEditor({
       </div>
 
       {/* Links */}
+      {!isBlog && (
       <section className="mt-8">
         <h2 className="text-lg font-bold text-foreground">Links</h2>
         <div className="mt-3 space-y-2">
@@ -314,21 +499,26 @@ export function LabEditor({
           </button>
         </div>
       </section>
+      )}
 
       {id && (
         <section className="mt-12 flex items-center justify-between gap-4 border-t border-border pt-6">
-          <p className="text-sm text-muted">Deleting removes this entry and its links for good.</p>
+          <p className="text-sm text-muted">
+            {isBlog
+              ? "Deleting removes this post for good (and from the blog if it's published). Its images stay in storage."
+              : "Deleting removes this entry and its links for good."}
+          </p>
           <Button
             variant="secondary"
             className="px-4 py-2"
             onClick={async () => {
-              if (!window.confirm("Delete this entry? This can't be undone.")) return;
-              const result = await deleteEntry(id);
-              if (result.ok) router.push("/lab");
+              if (!window.confirm(`Delete this ${isBlog ? "post" : "entry"}? This can't be undone.`)) return;
+              const result = isBlog ? await deleteBlogPost(id) : await deleteEntry(id);
+              if (result.ok) router.push(isBlog ? "/lab?kind=blog" : "/lab");
               else setSaveState({ status: "error", message: result.error });
             }}
           >
-            <Trash2 className="size-4" aria-hidden /> Delete entry
+            <Trash2 className="size-4" aria-hidden /> Delete {isBlog ? "post" : "entry"}
           </Button>
         </section>
       )}
@@ -357,7 +547,15 @@ function TemplateButton({ onClick, children }: { onClick: () => void; children: 
   );
 }
 
-function SaveIndicator({ state, dirty }: { state: { status: string; message?: string; at?: string }; dirty: boolean }) {
+function SaveIndicator({
+  state,
+  dirty,
+  live,
+}: {
+  state: { status: string; message?: string; at?: string };
+  dirty: boolean;
+  live: boolean;
+}) {
   const time = state.at && new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(state.at));
   return (
     <span role="status" className="inline-flex items-center gap-1.5 text-sm text-muted">
@@ -368,7 +566,7 @@ function SaveIndicator({ state, dirty }: { state: { status: string; message?: st
       ) : state.status === "error" ? (
         <span className="text-foreground">{state.message}</span>
       ) : dirty ? (
-        "Unsaved changes"
+        live ? "Unsaved changes: press Save to update the live post" : "Unsaved changes"
       ) : state.status === "saved" ? (
         <>
           <Check className="size-4 text-success" aria-hidden /> Saved {time}

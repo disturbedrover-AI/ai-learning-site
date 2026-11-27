@@ -1,13 +1,15 @@
 import Link from "next/link";
-import { Folder, Pin, Plus, Search, Users, X } from "lucide-react";
+import { Folder, PenLine, Pin, Plus, Search, Users, X } from "lucide-react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Role } from "@/lib/auth/roles";
 import { hueStyle } from "@/lib/levels";
 import { LAB_KINDS, LAB_STATUSES } from "@/lib/lab/model";
 import { getLabFacets, listEntries, visibleStatuses, type LabFilters, type LabListItem } from "@/lib/lab/server";
+import type { BlogListItem } from "@/lib/blog/model";
+import { listAllPosts } from "@/lib/blog/server";
 import { Reveal } from "@/components/motion/Reveal";
 import { ButtonLink } from "@/components/ui/Button";
-import { formatLabDate, KindBadge, StatusBadge } from "./LabBadges";
+import { BlogKindBadge, formatLabDate, KindBadge, PublishedBadge, StatusBadge } from "./LabBadges";
 
 /** /lab with filters applied: a link that changes one filter and keeps the others. */
 function filterHref(current: LabFilters, change: Partial<LabFilters>) {
@@ -28,19 +30,36 @@ export async function LabHome({
   role: Role;
   filters: LabFilters;
 }) {
-  const [entries, facets] = await Promise.all([listEntries(supabase, filters), getLabFacets(supabase)]);
   const owner = role === "owner";
+  const blogOnly = filters.kind === "blog";
+  const [labEntries, facets, blog] = await Promise.all([
+    blogOnly ? [] : listEntries(supabase, filters),
+    getLabFacets(supabase),
+    // Blog posts (drafts included) are the owner's; members read published ones on /blog.
+    owner ? loadPosts(supabase) : { posts: [] as BlogListItem[], error: null },
+  ]);
+  const entries = labEntries;
+  const q = filters.q?.trim().toLowerCase();
+  // Blog posts show under "All entries" and "Blog posts" (they have no collection or Lab kind).
+  const posts =
+    filters.collection || (filters.kind && !blogOnly)
+      ? []
+      : blog.posts.filter((p) => !q || [p.title, p.excerpt, p.category ?? "", ...p.tags].some((t) => t.toLowerCase().includes(q)));
   const pinned = entries.filter((e) => e.pinned);
   const rest = entries.filter((e) => !e.pinned);
   const filtered = !!(filters.q || filters.kind || filters.collection);
+  const count = entries.length + posts.length;
 
   return (
     <div className="grid gap-10 lg:grid-cols-[14rem_minmax(0,1fr)]">
       <aside className="space-y-8 lg:sticky lg:top-24 lg:self-start">
         {owner && (
-          <div className="flex gap-2 lg:flex-col">
+          <div className="flex flex-wrap gap-2 lg:flex-col">
             <ButtonLink href="/lab/new" className="flex-1 px-4 py-2.5">
               <Plus className="size-4" aria-hidden /> New entry
+            </ButtonLink>
+            <ButtonLink href="/lab/new?kind=blog" variant="secondary" className="flex-1 px-4 py-2.5">
+              <PenLine className="size-4" aria-hidden /> New blog post
             </ButtonLink>
             <ButtonLink href="/lab/members" variant="secondary" className="flex-1 px-4 py-2.5">
               <Users className="size-4" aria-hidden /> Members
@@ -51,7 +70,7 @@ export async function LabHome({
         <nav aria-label="Kinds">
           <p className="text-xs font-semibold tracking-wide text-muted uppercase">Kinds</p>
           <ul className="mt-2 space-y-0.5 text-sm">
-            <SideLink href={filterHref(filters, { kind: undefined })} active={!filters.kind} count={facets.total}>
+            <SideLink href={filterHref(filters, { kind: undefined })} active={!filters.kind} count={facets.total + blog.posts.length}>
               All entries
             </SideLink>
             {facets.kinds.map(({ kind, count }) => (
@@ -60,6 +79,12 @@ export async function LabHome({
                 {LAB_KINDS[kind].label}
               </SideLink>
             ))}
+            {owner && (
+              <SideLink href={filterHref(filters, { kind: "blog", collection: undefined })} active={blogOnly} count={blog.posts.length}>
+                <span style={hueStyle("accent")} className="mr-2 inline-block size-2 rounded-full bg-level" />
+                Blog posts
+              </SideLink>
+            )}
           </ul>
         </nav>
 
@@ -106,7 +131,7 @@ export async function LabHome({
         {filtered && (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted">
             <span>
-              {entries.length} {entries.length === 1 ? "entry" : "entries"}
+              {count} {count === 1 ? "entry" : "entries"}
             </span>
             <Link
               href="/lab"
@@ -117,9 +142,21 @@ export async function LabHome({
           </div>
         )}
 
-        {entries.length === 0 ? (
+        {blog.error && (blogOnly || !filters.kind) && (
+          <p role="status" className="mt-6 rounded-2xl border border-dashed border-border px-5 py-4 text-sm text-muted">
+            {blog.error}
+          </p>
+        )}
+
+        {count === 0 ? (
           <Reveal className="mt-8 rounded-3xl border border-dashed border-border px-6 py-12 text-center text-muted">
-            {filtered ? "Nothing matches these filters." : owner ? "No entries yet. Start with “New entry”." : "Nothing here yet."}
+            {filtered
+              ? blogOnly && !q
+                ? "No blog posts yet. Start with “New blog post”."
+                : "Nothing matches these filters."
+              : owner
+                ? "No entries yet. Start with “New entry”."
+                : "Nothing here yet."}
           </Reveal>
         ) : (
           <div className="mt-8 space-y-10">
@@ -130,10 +167,68 @@ export async function LabHome({
               const group = rest.filter((e) => e.status === status);
               return group.length ? <EntryGroup key={status} title={LAB_STATUSES[status].label} entries={group} /> : null;
             })}
+            {posts.length > 0 && <BlogGroup posts={posts} />}
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+/** The owner's blog posts, or why they can't be shown (e.g. the blog migration hasn't been run). */
+async function loadPosts(supabase: SupabaseClient): Promise<{ posts: BlogListItem[]; error: string | null }> {
+  try {
+    return { posts: await listAllPosts(supabase), error: null };
+  } catch (error) {
+    const message = (error as Error).message;
+    return {
+      posts: [],
+      error: /blog_posts/.test(message)
+        ? "Blog posts aren't set up in Supabase yet: run supabase/migrations/20261119120000_blog.sql in the SQL editor."
+        : message,
+    };
+  }
+}
+
+/** Blog posts in the Lab: drafts first (they're the ones being worked on), then published, newest change first. */
+function BlogGroup({ posts }: { posts: BlogListItem[] }) {
+  const ordered = [...posts.filter((p) => p.status === "draft"), ...posts.filter((p) => p.status === "published")];
+  return (
+    <Reveal>
+      <section aria-label="Blog posts">
+        <h2 className="flex items-center gap-2 text-sm font-bold tracking-wide text-muted uppercase">
+          <PenLine className="size-4" aria-hidden />
+          Blog posts <span className="font-normal">{posts.length}</span>
+        </h2>
+        <ul className="mt-3 divide-y divide-border rounded-2xl border border-border bg-surface">
+          {ordered.map((post) => (
+            <li key={post.id}>
+              <Link
+                href={`/lab/blog/${post.slug}/edit`}
+                className="flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-background sm:flex-row sm:items-center sm:gap-4 sm:px-5"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <BlogKindBadge />
+                  <span className="truncate font-medium text-foreground">{post.title}</span>
+                </span>
+                <span className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-muted">
+                  {post.category && <span>{post.category}</span>}
+                  {post.tags.slice(0, 3).map((t) => (
+                    <span key={t} className="rounded-full bg-background px-2 py-0.5">
+                      {t}
+                    </span>
+                  ))}
+                  <PublishedBadge published={post.status === "published"} />
+                  <time dateTime={post.published_at ?? post.updated_at}>
+                    {formatLabDate(post.status === "published" && post.published_at ? post.published_at : post.updated_at)}
+                  </time>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </Reveal>
   );
 }
 

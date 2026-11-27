@@ -22,5 +22,6 @@ export const navItems = [
   { href: "/learn", label: "Learn" },
   { href: "/news", label: "News" },
   { href: "/tools", label: "Tools" },
+  { href: "/blog", label: "Blog" },
   { href: "/lab", label: "Lab" },
 ] as const;

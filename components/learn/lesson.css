@@ -130,4 +130,14 @@
     margin: 2.5rem 0;
     border-color: var(--border);
   }
+
+  /* Pictures in the text (e.g. blog posts): full width at most, rounded, with a hairline border. */
+  .lesson-body img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 2rem auto;
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+  }
 }
