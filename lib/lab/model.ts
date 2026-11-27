@@ -52,6 +52,12 @@ export type LabEntryInput = {
   links: LabLink[];
 };
 
+/** What the Lab editor writes: a Lab entry (experiment, tip, note, snippet) or a public blog post. */
+export type EditorKind = LabKind | "blog";
+/** Is this (e.g. ?kind= in the address) something the editor can write? Shared by server and browser. */
+export const isEditorKind = (kind: unknown): kind is EditorKind =>
+  typeof kind === "string" && (kind === "blog" || kind in LAB_KINDS);
+
 /** Sections every experiment uses, in order. */
 export const EXPERIMENT_SECTIONS = ["Goal", "Setup", "What I tried", "Result", "Learnings", "Next"] as const;
 

@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { isEditorKind, LabEditor } from "@/components/lab/LabEditor";
+import { LabEditor } from "@/components/lab/LabEditor";
 import { getBlogCategories } from "@/lib/blog/server";
+import { isEditorKind } from "@/lib/lab/model";
 import { getLabFacets, requireLabOwner } from "@/lib/lab/server";
 import "@/components/learn/lesson.css";
 import "@/components/lab/lab.css";

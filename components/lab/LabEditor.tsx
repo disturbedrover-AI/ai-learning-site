@@ -10,6 +10,7 @@ import {
   EXPERIMENT_TEMPLATE,
   LAB_KINDS,
   LAB_STATUSES,
+  type EditorKind,
   type LabEntry,
   type LabEntryInput,
   type LabKind,
@@ -22,11 +23,6 @@ import { uploadBlogImage } from "./blogImages";
 
 const AUTOSAVE_MS = 3000;
 const PREVIEW_MS = 600;
-
-/** What the editor writes: a Lab entry (experiment, tip, note, snippet) or a public blog post. */
-export type EditorKind = LabKind | "blog";
-export const isEditorKind = (kind: unknown): kind is EditorKind =>
-  typeof kind === "string" && (kind === "blog" || kind in LAB_KINDS);
 
 type Draft = Omit<LabEntryInput, "id" | "kind"> & {
   kind: EditorKind;
